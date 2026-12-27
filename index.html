@@ -147,6 +147,11 @@ body.flt .add{display:none}
 .qp b{font-size:var(--t6);font-weight:800}.qp small{font-size:var(--t3);color:var(--mu)}
 header .rb+.rb{margin-left:0}
 .icg{max-height:300px;overflow-y:auto;padding:2px;border-radius:16px}
+.pad{-webkit-touch-callout:none;-webkit-user-select:none}
+.pad.press{transform:scale(.95);filter:brightness(1.12)}
+body.ed .pad.press{animation:none;transform:scale(1.04)}
+.pad.drag{opacity:.25;animation:none!important}
+.ghost{box-shadow:0 30px 60px -20px rgba(0,0,0,.9),0 0 0 2px #fff!important}
 </style></head>
 <body>
 <header><h1 id="ttl">Soundboard</h1><button class="rb" id="bSrch" aria-label="Search"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button><button class="rb" id="bEdit" aria-label="Edit"><svg class="ic" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button><button class="rb" id="bMore" aria-label="Overlap"><svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></svg></button></header>
@@ -243,17 +248,32 @@ function render(){const b=B();$('bName').textContent=b.n;$('ttl').textContent='S
   const ga=$('gAdd');if(ga)ga.onclick=addSheet;paint();
   document.querySelectorAll('[data-img]').forEach(async e=>{const u=await imgURL(e.dataset.img);if(u)e.style.backgroundImage='url('+u+')'});
   const av=$('bAv');av.style.setProperty('--c',b.c||'#7b5cff');av.innerHTML=b.img?'':(pic(b.ico||'music')||'');av.style.backgroundImage='';if(b.img)imgURL('b'+b.id).then(u=>{if(u)av.style.backgroundImage='url('+u+')'})}
-/* tap = play, long press = edit, edit mode = drag to reorder */
-let ED=false;$('bEdit').onclick=()=>{ED=!ED;document.body.classList.toggle('ed',ED);$('bEdit').classList.toggle('on',ED);if(ED)toast('Tap to edit, hold and drag to move')};
-(()=>{let st=null;const g=$('grid');
-  g.addEventListener('pointerdown',e=>{const el=e.target.closest('.pad');if(!el)return;ac();st={el,id:el.dataset.id,x:e.clientX,y:e.clientY,t:Date.now(),moved:false,drag:null,lp:setTimeout(()=>{if(!st||st.hold)return;if(ED){if(!document.body.classList.contains('flt'))startDrag(e)}else{st.lpd=1;vib(12);editPad(st.id)}},420)};
-    if(!ED){const p=PAD(st.id);st.hold=!!p.hold;el.classList.add('hit');setTimeout(()=>el.classList.remove('hit'),120);vib(6);if(AC&&AC.state==='running'&&UNL)play(p,el);else st.defer=p}});
-  g.addEventListener('pointermove',e=>{if(!st)return;if(st.drag){moveDrag(e);return}if(Math.hypot(e.clientX-st.x,e.clientY-st.y)>10){st.moved=true;clearTimeout(st.lp)}});
-  const end=e=>{if(!st)return;clearTimeout(st.lp);if(st.defer){unlock();const p=st.defer;st=null;if(!p.hold||true)play(p);return}if(st.hold){stop(st.id);st=null;return}if(st.drag)endDrag();else if(ED&&!st.moved&&Date.now()-st.t<420)editPad(st.id);st=null};
-  g.addEventListener('pointerup',end);g.addEventListener('pointercancel',()=>{if(st){clearTimeout(st.lp);if(st.hold)stop(st.id);if(st.drag)endDrag();st=null}});
-  function startDrag(e){const r=st.el.getBoundingClientRect(),gh=st.el.cloneNode(true);gh.classList.add('ghost');gh.style.cssText+=';left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px;animation:none';document.body.appendChild(gh);st.el.classList.add('drag');st.drag={gh,ox:st.x-r.left,oy:st.y-r.top};vib(15);g.setPointerCapture&&g.setPointerCapture(e.pointerId)}
-  function moveDrag(e){const d=st.drag;d.gh.style.left=(e.clientX-d.ox)+'px';d.gh.style.top=(e.clientY-d.oy)+'px';d.gh.style.display='none';const o=document.elementFromPoint(e.clientX,e.clientY);d.gh.style.display='';const t=o&&o.closest('.pad');if(t&&t!==st.el){const L=[...g.querySelectorAll('.pad')],a=L.indexOf(st.el),b=L.indexOf(t);if(a<b)t.after(st.el);else t.before(st.el);vib(4)}}
-  function endDrag(){st.drag.gh.remove();st.el.classList.remove('drag');const ids=[...g.querySelectorAll('.pad')].map(x=>x.dataset.id),b=B();b.pads.sort((x,y)=>ids.indexOf(x.id)-ids.indexOf(y.id));save()}
+/* tap = play on release (a scroll or a long press never plays), hold mode = play while pressed, long press = edit; edit mode: tap = edit, hold then drag = move */
+let ED=false;$('bEdit').onclick=()=>{ED=!ED;document.body.classList.toggle('ed',ED);$('bEdit').classList.toggle('on',ED);if(ED)toast('Tap to edit, hold then drag to move')};
+(()=>{let st=null,asc=0;const g=$('grid'),LP=450,DR=260,MV=10;
+  g.addEventListener('pointerdown',e=>{const el=e.target.closest('.pad');if(!el||st)return;ac();const p=PAD(el.dataset.id);if(!p)return;
+    st={el,p,id:p.id,x:e.clientX,y:e.clientY,t:Date.now(),moved:false,drag:null,pid:e.pointerId};el.classList.add('press');
+    if(ED){st.lp=setTimeout(()=>{if(st&&!st.moved&&!document.body.classList.contains('flt'))startDrag()},DR);return}
+    if(p.hold){st.ht=setTimeout(()=>{if(!st||st.moved)return;if(AC&&AC.state==='running'&&UNL){st.playing=1;vib(6);play(p,el)}},90)}
+    else st.lp=setTimeout(()=>{if(!st||st.moved)return;const id=st.id;el.classList.remove('press');st=null;vib(12);editPad(id)},LP)});
+  g.addEventListener('pointermove',e=>{if(!st)return;if(st.drag){st.cx=e.clientX;st.cy=e.clientY;moveDrag(e.clientX,e.clientY);return}
+    if(Math.hypot(e.clientX-st.x,e.clientY-st.y)>MV){st.moved=true;clearTimeout(st.lp);clearTimeout(st.ht);st.el.classList.remove('press');if(st.playing){stop(st.id);st.playing=0}}});
+  /* once a drag has started, block the page scroll (iOS) */
+  g.addEventListener('touchmove',e=>{if(st&&st.drag)e.preventDefault()},{passive:false});
+  const end=e=>{if(!st)return;const S0=st;st=null;clearTimeout(S0.lp);clearTimeout(S0.ht);S0.el.classList.remove('press');
+    if(S0.drag){endDrag(S0);return}
+    if(S0.moved||S0.lpd)return;
+    if(ED){editPad(S0.id);return}
+    if(S0.p.hold){if(S0.playing)stop(S0.id);else{unlock();vib(6);play(S0.p,S0.el)}return}
+    unlock();S0.el.classList.add('hit');setTimeout(()=>S0.el.classList.remove('hit'),120);vib(6);play(S0.p,S0.el)};
+  g.addEventListener('pointerup',end);
+  g.addEventListener('pointercancel',()=>{if(!st)return;const S0=st;if(S0.drag)return;st=null;clearTimeout(S0.lp);clearTimeout(S0.ht);S0.el.classList.remove('press');if(S0.playing)stop(S0.id)});
+  document.addEventListener('pointerup',e=>{if(st&&(st.drag||!g.contains(e.target)))end(e)});document.addEventListener('pointercancel',e=>{if(st&&!st.drag&&!g.contains(e.target)){clearTimeout(st.lp);clearTimeout(st.ht);st.el.classList.remove('press');st=null}});document.addEventListener('pointermove',e=>{if(st&&st.drag&&e.target&&!g.contains(e.target)){st.cx=e.clientX;st.cy=e.clientY;moveDrag(e.clientX,e.clientY)}});
+  function startDrag(){const r=st.el.getBoundingClientRect(),gh=st.el.cloneNode(true);gh.classList.add('ghost');gh.classList.remove('press');gh.style.cssText+=';left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px;animation:none;margin:0';document.body.appendChild(gh);st.el.classList.add('drag');st.el.classList.remove('press');st.drag={gh,ox:st.x-r.left,oy:st.y-r.top};st.cx=st.x;st.cy=st.y;vib(15);try{g.setPointerCapture(st.pid)}catch(_){}
+    const loop=()=>{if(!st||!st.drag)return;const y=st.cy,H=innerHeight;let v=0;if(y<90)v=-Math.min(14,(90-y)/5);else if(y>H-150)v=Math.min(14,(y-(H-150))/5);if(v){scrollBy(0,v);moveDrag(st.cx,st.cy)}requestAnimationFrame(loop)};requestAnimationFrame(loop)}
+  function moveDrag(cx,cy){const d=st.drag;d.gh.style.left=(cx-d.ox)+'px';d.gh.style.top=(cy-d.oy)+'px';d.gh.style.visibility='hidden';const o=document.elementFromPoint(cx,cy);d.gh.style.visibility='';const t=o&&o.closest('.pad');
+    if(t&&t!==st.el&&g.contains(t)&&!(st.sw===t&&Date.now()-st.swt<220)){const L=[...g.querySelectorAll('.pad')],a=L.indexOf(st.el),b=L.indexOf(t);if(a<b)t.after(st.el);else t.before(st.el);st.sw=t;st.swt=Date.now();vib(4)}}
+  function endDrag(S0){S0.drag.gh.remove();S0.el.classList.remove('drag');const ids=[...g.querySelectorAll('.pad')].map(x=>x.dataset.id),b=B();b.pads.sort((x,y)=>ids.indexOf(x.id)-ids.indexOf(y.id));save();toast('Moved')}
   g.addEventListener('contextmenu',e=>e.preventDefault())})();
 $('bSrch').onclick=()=>{const w=$('srW'),on=!w.classList.contains('on');w.classList.toggle('on',on);$('bSrch').classList.toggle('on',on);if(on)setTimeout(()=>$('srI').focus(),50);else{V.q='';$('srI').value='';render()}};
 $('srI').oninput=e=>{V.q=e.target.value.trim();render()};$('srX').onclick=()=>{V.q='';$('srI').value='';$('srW').classList.remove('on');$('bSrch').classList.remove('on');render()};

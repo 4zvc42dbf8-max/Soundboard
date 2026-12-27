@@ -202,6 +202,29 @@ function stop(id){const P=PLAY[id];if(!P)return;delete PLAY[id];try{P.s.stop()}c
 function stopAll(){Object.keys(PLAY).forEach(stop)}
 function paint(){document.body.classList.toggle('playing',Object.keys(PLAY).length>0);document.querySelectorAll('.pad').forEach(e=>{const on=!!PLAY[e.dataset.id];e.classList.toggle('play',on);if(!on)e.querySelector('.pg').style.transform='scaleX(0)'})}
 let rafOn=0;function tick(){if(rafOn)return;rafOn=1;const f=()=>{const k=Object.keys(PLAY);if(!k.length){rafOn=0;return}const c=AC.currentTime;k.forEach(id=>{const P=PLAY[id],e=document.querySelector('.pad[data-id="'+id+'"] .pg');if(e){const r=((c-P.t0)%P.d)/P.d;e.style.transform='scaleX('+Math.min(1,r).toFixed(3)+')'}});requestAnimationFrame(f)};requestAnimationFrame(f)}
+/* ---------- MOV / MP4: take the AAC track out and rewrap it as ADTS (Safari can't always decode .mov directly) ---------- */
+function mp4AAC(buf){const dv=new DataView(buf),u8=new Uint8Array(buf),N=u8.length;
+  const str=o=>String.fromCharCode(u8[o],u8[o+1],u8[o+2],u8[o+3]);
+  const boxes=(o,end,cb)=>{while(o+8<=end){let sz=dv.getUint32(o),h=8;const ty=str(o+4);if(sz===1){sz=Number(dv.getBigUint64(o+8));h=16}else if(sz===0)sz=end-o;if(sz<8||o+sz>N+8)break;cb(ty,o+h,Math.min(o+sz,end));o+=sz}};
+  const T=[];boxes(0,N,(t,s,e)=>{if(t!=='moov')return;boxes(s,e,(t2,s2,e2)=>{if(t2!=='trak')return;const k={};const walk=(a,b)=>boxes(a,b,(t3,s3,e3)=>{
+      if(['mdia','minf','stbl'].includes(t3))walk(s3,e3);
+      else if(t3==='hdlr'&&!k.h)k.h=str(s3+8);
+      else if(t3==='stsd')k.sd=[s3,e3];
+      else if(t3==='stsz'){const fix=dv.getUint32(s3+4),n=dv.getUint32(s3+8);k.sz=[];for(let i=0;i<n;i++)k.sz.push(fix||dv.getUint32(s3+12+i*4))}
+      else if(t3==='stsc'){const n=dv.getUint32(s3+4);k.sc=[];for(let i=0;i<n;i++)k.sc.push([dv.getUint32(s3+8+i*12),dv.getUint32(s3+12+i*12)])}
+      else if(t3==='stco'){const n=dv.getUint32(s3+4);k.co=[];for(let i=0;i<n;i++)k.co.push(dv.getUint32(s3+8+i*4))}
+      else if(t3==='co64'){const n=dv.getUint32(s3+4);k.co=[];for(let i=0;i<n;i++)k.co.push(Number(dv.getBigUint64(s3+8+i*8)))}});
+    walk(s2,e2);T.push(k)})});
+  const t=T.find(k=>k.h==='soun'&&k.sd&&k.sz&&k.co&&k.sc);if(!t)throw new Error('no audio track');
+  // AudioSpecificConfig: find esds, then descriptor tag 5
+  let asc=null;for(let o=t.sd[0];o<t.sd[1]-4;o++){if(str(o)==='esds'){let q=o+8;const len=()=>{let l=0,b;do{b=u8[q++];l=(l<<7)|(b&127)}while(b&128);return l};
+    while(q<t.sd[1]){const tag=u8[q++],l=len();if(tag===3){q+=2;const f=u8[q++];if(f&128)q+=2;if(f&64)q+=1+u8[q];if(f&32)q+=2}else if(tag===4){q+=13}else if(tag===5){asc=[u8[q],u8[q+1]];break}else q+=l}break}}
+  let ot=2,fi=4,ch=2;if(asc){ot=asc[0]>>3;fi=((asc[0]&7)<<1)|(asc[1]>>7);ch=(asc[1]>>3)&15}if(ot>4)ot=2;
+  const offs=[];let si=0;for(let c=0;c<t.co.length;c++){let per=t.sc[0][1];for(const [fc,sp] of t.sc)if(c+1>=fc)per=sp;let o=t.co[c];for(let j=0;j<per&&si<t.sz.length;j++){offs.push([o,t.sz[si]]);o+=t.sz[si];si++}}
+  const total=offs.reduce((a,x)=>a+x[1]+7,0),out=new Uint8Array(total);let w=0;const pr=ot-1;
+  for(const [o,l] of offs){const L=l+7;out[w]=0xFF;out[w+1]=0xF1;out[w+2]=((pr&3)<<6)|((fi&15)<<2)|((ch>>2)&1);out[w+3]=((ch&3)<<6)|((L>>11)&3);out[w+4]=(L>>3)&255;out[w+5]=((L&7)<<5)|31;out[w+6]=0xFC;out.set(u8.subarray(o,o+l),w+7);w+=L}
+  return out.buffer}
+async function decodeAny(ab){try{return await decode(ab.slice(0))}catch(e1){try{return await decode(mp4AAC(ab))}catch(e2){throw e1}}}
 /* ---------- WAV ---------- */
 function wav(ch,sr){const n=ch.length,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
   w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
@@ -268,11 +291,11 @@ function addSheet(){ac();sheet('<div class="sht"><h2>Add a sound</h2><button cla
 $('fVid').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)importFile(f,true)};
 $('fAud').onchange=async e=>{const fs=[...e.target.files];e.target.value='';if(fs.length===1)return importFile(fs[0],false);
   sheet('<div class="busy"><div class="spin"></div><span id="bz">Adding '+fs.length+' sounds</span></div>');let ok=0;
-  for(const f of fs){try{const x=await decode(await f.arrayBuffer()),m=mono(x),[a,b]=silence(m,x.sampleRate);await savePad({x,m,a,b,n:clean(f.name),c:COLS[(B().pads.length)%COLS.length],vol:100,loop:false});ok++;$('bz').textContent=ok+' of '+fs.length}catch(_){}}
+  for(const f of fs){try{const x=await decodeAny(await f.arrayBuffer()),m=mono(x),[a,b]=silence(m,x.sampleRate);await savePad({x,m,a,b,n:clean(f.name),c:COLS[(B().pads.length)%COLS.length],vol:100,loop:false});ok++;$('bz').textContent=ok+' of '+fs.length}catch(_){}}
   close();render();toast(ok+' sound'+(ok>1?'s':'')+' added')};
 const clean=n=>String(n||'Sound').replace(/\.[a-z0-9]+$/i,'').replace(/[_-]+/g,' ').replace(/^(ScreenRecording|RPReplay|IMG|VID|Screen Recording)\s*\S*/i,'').trim().slice(0,28)||'Sound';
 async function importFile(f,isVid){sheet('<div class="busy"><div class="spin"></div><span>'+(isVid?'Taking the sound out of the video':'Reading the sound')+'</span></div>');
-  let x;try{x=await decode(await f.arrayBuffer())}catch(e){sheet('<div class="sht"><h2>No sound found</h2><button class="rb" id="xc">'+ic('x')+'</button></div><p class="hint" style="text-align:left;font-size:15px">'+(isVid?'This video has no audio track, or its format can\u2019t be read here. For a screen recording, turn the microphone on in Control Center, or record a video that plays sound.':'This file can\u2019t be read here. Try an MP3, M4A or WAV.')+'</p><button class="btn big" id="xc2">OK</button>');$('xc').onclick=close;$('xc2').onclick=close;return}
+  let x;try{x=await decodeAny(await f.arrayBuffer())}catch(e){sheet('<div class="sht"><h2>No sound found</h2><button class="rb" id="xc">'+ic('x')+'</button></div><p class="hint" style="text-align:left;font-size:15px">'+(isVid?'This video has no audio track, or its format can\u2019t be read here. For a screen recording, turn the microphone on in Control Center, or record a video that plays sound.':'This file can\u2019t be read here. Try an MP3, M4A or WAV.')+'</p><button class="btn big" id="xc2">OK</button>');$('xc').onclick=close;$('xc2').onclick=close;return}
   const m=mono(x);let pk=0;for(let i=0;i<m.length;i+=16){const v=Math.abs(m[i]);if(v>pk)pk=v}
   if(pk<0.003){sheet('<div class="sht"><h2>The sound is silent</h2><button class="rb" id="xc">'+ic('x')+'</button></div><p class="hint" style="text-align:left;font-size:15px">The video has an audio track but nothing can be heard in it. On iPhone, a screen recording only keeps sound if the app played it out loud, or if the microphone was on.</p><button class="btn big" id="xc2">OK</button>');$('xc').onclick=close;$('xc2').onclick=close;return}
   const [a,b]=silence(m,x.sampleRate);editor({x,m,a,b,n:clean(f.name),c:COLS[B().pads.length%COLS.length],vol:100,loop:false,isNew:true})}
